@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>You Got a Potato · Rotten Potatoes</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+  .note { border: 2px solid var(--ink); border-radius: 24px; padding: 20px 24px; font-size: 24px; line-height: 1.2; letter-spacing: -0.02em; margin: 20px 0; overflow-wrap: anywhere; }
+  .note small { display: block; font-size: 14px; letter-spacing: 0; opacity: 0.6; margin-bottom: 8px; }
+  label { display: block; font-size: 15px; margin: 0 0 12px; }
+  label span { display: block; margin-bottom: 4px; }
+  input[type=text], select { width: 100%; height: 48px; padding: 0 16px; font: inherit; color: var(--ink); background: var(--paper); border: 2px solid var(--ink); border-radius: 16px; appearance: none; }
+  input:focus, select:focus, button:focus-visible { outline: 3px solid var(--red); outline-offset: 1px; }
+  .row { display: grid; grid-template-columns: 1fr 96px 120px; gap: 10px; }
+  .check { display: flex; gap: 10px; align-items: flex-start; margin: 16px 0; }
+  .check input { width: 22px; height: 22px; margin: 1px 0 0; accent-color: #000; flex: none; }
+  button { font: inherit; color: var(--ink); cursor: pointer; }
+  .primary, .secondary { display: block; width: 100%; min-height: 56px; border: 2px solid var(--ink); border-radius: 999px; margin-top: 12px; }
+  .primary { background: var(--red); }
+  .secondary { background: var(--paper); }
+  .link { display: block; margin: 18px auto 0; background: none; border: 0; text-decoration: underline; font-size: 15px; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  .error { color: #b00000; margin-top: 12px; min-height: 1.4em; }
+  [hidden] { display: none !important; }
+  @media (max-width: 480px) { .row { grid-template-columns: 1fr 1fr; } .row label:first-child { grid-column: 1 / -1; } }
+</style>
+</head>
+<body>
+<main>
+  <section id="loading"><h1>One sec</h1><p class="muted">Checking your potato.</p></section>
+
+  <section id="ask" hidden>
+    <h1>You got a potato.</h1>
+    <p>Someone on Rotten Potatoes paid to mail <strong id="handle"></strong> a real potato with this note:</p>
+    <div class="note"><small>The note</small><span id="note"></span></div>
+    <p>It&rsquo;s completely up to you. If you don&rsquo;t want it, tap no thanks, or just ignore this. Nothing gets sent without your OK.</p>
+    <button class="primary" id="yes">Yes, send me the potato</button>
+    <button class="secondary" id="no">No thanks</button>
+    <button class="link" id="never">Never offer me a potato again</button>
+    <p class="muted" id="due"></p>
+  </section>
+
+  <form id="form" hidden novalidate>
+    <h1>Where should it go?</h1>
+    <p>A P.O. box or work address is totally fine. We only use this to mail your potato, never share it with the sender, and delete it within 30 days after it ships.</p>
+    <label><span>Name for the package</span><input type="text" id="name" autocomplete="name" maxlength="100" required></label>
+    <label><span>Address</span><input type="text" id="line1" autocomplete="address-line1" maxlength="120" required></label>
+    <label><span>Apt, suite, etc. (optional)</span><input type="text" id="line2" autocomplete="address-line2" maxlength="120"></label>
+    <div class="row">
+      <label><span>City</span><input type="text" id="city" autocomplete="address-level2" maxlength="80" required></label>
+      <label><span>State</span><select id="state" autocomplete="address-level1" required></select></label>
+      <label><span>ZIP</span><input type="text" id="zip" inputmode="numeric" autocomplete="postal-code" maxlength="10" required></label>
+    </div>
+    <label class="check"><input type="checkbox" id="adult"><span>I&rsquo;m 18 or older and I want this potato. I&rsquo;ve read the <a href="/potato/" target="_blank" rel="noopener">Send a Potato Terms</a>.</span></label>
+    <button class="primary" id="send" type="submit">Send my potato</button>
+    <button class="secondary" id="back" type="button">Back</button>
+    <p class="error" id="formError" role="alert"></p>
+  </form>
+
+  <section id="done" hidden>
+    <h1 id="doneTitle"></h1>
+    <p id="doneBody"></p>
+    <p><a class="pill" href="/">Rotten Potatoes</a><a class="pill" href="/privacy/">Privacy Policy</a></p>
+  </section>
+  <p class="error" id="error" role="alert" hidden></p>
+</main>
+
+<script>
+(() => {
+  const API = "https://flzsfavfllkipoepbjtb.supabase.co/functions/v1/potato";
+  const STATES = "AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split(" ");
+  const $ = (id) => document.getElementById(id);
+  // The link's secret lives in the #fragment, which browsers never send to any server.
+  const token = new URLSearchParams(location.hash.slice(1)).get("t");
+
+  const show = (id) => {
+    for (const section of ["loading", "ask", "form", "done"]) $(section).hidden = section !== id;
+    window.scrollTo(0, 0);
+  };
+  const finish = (title, body) => {
+    $("doneTitle").textContent = title;
+    $("doneBody").textContent = body;
+    show("done");
+    // The link has done its job, so it doesn't linger in the address bar.
+    history.replaceState(null, "", location.pathname);
+  };
+  const ENDINGS = {
+    accepting: ["It's on its way.", "We got your address. Your potato will be in the mail within 7 days."],
+    accepted: ["It's on its way.", "We got your address. Your potato will be in the mail within 7 days."],
+    shipped: ["It's in the mail.", "Your potato has shipped. Enjoy it. (But please don't eat it.)"],
+    declined: ["No potato.", "You passed on this one. Nothing will be sent, and the sender gets a full refund."],
+    expired: ["This potato expired.", "This offer ran out of time, so nothing will be sent and the sender was refunded."],
+    rejected: ["This potato was canceled.", "Nothing will be sent to you."],
+    canceled: ["This potato was canceled.", "Nothing will be sent to you."],
+    refunded: ["This potato was canceled.", "Nothing further will be sent to you."],
+    opted_out: ["No more potatoes.", "We won't offer you a potato again. Anything pending was canceled and refunded."],
+  };
+  const end = (status) => finish(...(ENDINGS[status] ?? ENDINGS.canceled));
+
+  async function call(payload) {
+    const response = await fetch(API, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...payload, token }),
+    }).catch(() => { throw new Error("Couldn't connect. Check your connection and try again."); });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "Something went wrong. Try again.");
+    return data;
+  }
+  const fail = (message) => {
+    $("loading").hidden = true;
+    $("error").textContent = message;
+    $("error").hidden = false;
+  };
+  const decide = async (decision, button) => {
+    button.disabled = true;
+    $("error").hidden = true;
+    try { end((await call({ action: "respond", decision })).status); }
+    catch (problem) { fail(problem.message); button.disabled = false; }
+  };
+
+  $("state").innerHTML = '<option value="">--</option>' + STATES.map((s) => `<option>${s}</option>`).join("");
+  $("yes").onclick = () => { $("error").hidden = true; show("form"); $("name").focus(); };
+  $("back").onclick = () => show("ask");
+  $("no").onclick = (e) => decide("decline", e.currentTarget);
+  $("never").onclick = (e) => {
+    if (confirm("Stop all potatoes for your profile? Anything pending will be canceled.")) decide("opt_out", e.currentTarget);
+  };
+  $("form").onsubmit = async (event) => {
+    event.preventDefault();
+    const value = (id) => $(id).value.trim();
+    const problem = !value("name") ? "Add a name for the package."
+      : !value("line1") ? "Add your street address."
+      : !value("city") ? "Add your city."
+      : !value("state") ? "Choose your state."
+      : !/^\d{5}(-\d{4})?$/.test(value("zip")) ? "Enter a 5-digit ZIP code."
+      : !$("adult").checked ? "Please confirm you're 18 or older." : "";
+    $("formError").textContent = problem;
+    if (problem) return;
+    $("send").disabled = true;
+    try {
+      const result = await call({ action: "respond", decision: "accept", adult: true, address: {
+        name: value("name"), line1: value("line1"), line2: value("line2"), city: value("city"), state: value("state"), zip: value("zip"),
+      }});
+      end(result.status);
+    } catch (failure) {
+      $("formError").textContent = failure.message;
+      $("send").disabled = false;
+    }
+  };
+
+  (async () => {
+    if (!token) return fail("This link isn't valid. Use the link from our message.");
+    try {
+      const order = await call({ action: "respond_view" });
+      if (order.status !== "asked") return end(order.status);
+      $("handle").textContent = "@" + order.handle;
+      $("note").textContent = order.note;
+      if (order.respond_by) {
+        const when = new Date(order.respond_by).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+        $("due").textContent = `This offer ends ${when}.`;
+      }
+      show("ask");
+    } catch (problem) { fail(problem.message); }
+  })();
+})();
+</script>
+</body>
+</html>
